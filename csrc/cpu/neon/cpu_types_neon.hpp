@@ -374,7 +374,7 @@ struct FP32Vec16 : public VectorizedRegWrapper<FP32Vec16, 4, float> {
     int full_blocks = elem_num / num_elements;
     const int remainder = elem_num % num_elements;
 
-    FP32Vec16 res(uninit);
+    FP32Vec16 res(*this);
     for (int i = 0; i < full_blocks; i++)
       res.reg.val[i] = minimum(b.reg.val[i], reg.val[i]);
 
@@ -410,7 +410,7 @@ struct FP32Vec16 : public VectorizedRegWrapper<FP32Vec16, 4, float> {
     int full_blocks = elem_num / num_elements;
     int remainder = elem_num % num_elements;
 
-    FP32Vec16 res(uninit);
+    FP32Vec16 res(*this);
 
     for (int i = 0; i < full_blocks; i++)
       res.reg.val[i] = maximum(b.reg.val[i], reg.val[i]);

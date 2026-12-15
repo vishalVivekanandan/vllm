@@ -213,3 +213,17 @@ def test_onednn_gemm(
             use_stride=use_stride,
             dtype=dtype,
         )
+
+
+@pytest.mark.parametrize("hidden_size", [17, 1025])
+@pytest.mark.parametrize("use_azp", [True, False])
+def test_onednn_dynamic_int8_quant_partial_vector(hidden_size: int, use_azp: bool):
+    # hidden_size % 16 != 0 exercises the partial-vector max/min tail.
+    torch.manual_seed(0)
+    x = torch.rand(7, hidden_size) * 1000 - 300
+    _, scale, _ = ops.onednn_scaled_int8_quant(x, symmetric=not use_azp)
+    if use_azp:
+        ref_scale = (x.amax(dim=1) - x.amin(dim=1)) / 255
+    else:
+        ref_scale = x.abs().amax(dim=1) / 127
+    torch.testing.assert_close(scale.flatten(), ref_scale)
