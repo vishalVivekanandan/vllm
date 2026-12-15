@@ -9,6 +9,7 @@ import torch
 import torch.nn.functional as F
 
 import vllm._cpu_ops as ops
+from tests.kernels.utils import opcheck
 from vllm.model_executor.layers.mamba.ops.cpu import gdn_attention
 from vllm.platforms import current_platform
 from vllm.utils.torch_utils import set_random_seed
@@ -498,6 +499,33 @@ def test_chunk_gated_delta_rule_cpu(
         atol=1e-2,
         rtol=1e-2,
     )
+
+
+def test_chunk_gated_delta_rule_cpu_schema() -> None:
+    """The op updates `initial_state` in place and returns it, so its schema
+    must declare that mutation and alias."""
+    seq_lens = [CHUNK_SIZE + 3]
+    q, k, v, a, b, A_log, dt_bias = gdn_inputs(sum(seq_lens), (2, 4), (64, 64))
+    g, beta = ref_gdn_gating(A_log, a, b, dt_bias)
+    initial_state = tensor_cache(len(seq_lens) * 4 * 64 * 64, torch.float32).view(
+        len(seq_lens), 4, 64, 64
+    )
+    cu_seqlens = torch.tensor([0, *seq_lens], dtype=torch.int32)
+    state_indices = torch.arange(len(seq_lens), dtype=torch.int32)
+    args = (
+        q,
+        k,
+        v,
+        g.unsqueeze(0),
+        beta.unsqueeze(0),
+        initial_state,
+        True,
+        cu_seqlens,
+        False,
+        True,
+        state_indices,
+    )
+    opcheck(torch.ops._C.chunk_gated_delta_rule_cpu, args, test_utils="test_schema")
 
 
 @pytest.mark.parametrize("state_dtype", [torch.bfloat16, torch.float32])
@@ -1315,6 +1343,33 @@ def test_causal_conv1d_fwd_cpu_two_call_split(total_tokens: int, split: int) -> 
     out_split = torch.cat([out1, out2], dim=1)
 
     torch.testing.assert_close(out_split, out_full, atol=1e-2, rtol=1e-2)
+
+
+@pytest.mark.skipif(
+    not (torch.cpu._is_avx512_bf16_supported() or gdn_attention.is_arm_bf16()),
+    reason="causal_conv1d_fwd_cpu requires AVX-512BF16"
+    " (Intel Xeon or AMD EPYC) or Arm BF16 support",
+)
+def test_causal_conv1d_fwd_cpu_schema() -> None:
+    """The op writes the final conv state into `conv_states`, so its schema
+    must declare that mutation."""
+    x, weight, bias = _conv_inputs(CHUNK_SIZE)
+    conv_states = torch.zeros(1, CONV_DIM, CONV_KERNEL - 1, dtype=x.dtype)
+    query_start_loc = torch.tensor([0, CHUNK_SIZE], dtype=torch.int32)
+    cache_indices = torch.tensor([0], dtype=torch.int32)
+    args = (
+        x.transpose(0, 1),
+        weight,
+        bias,
+        conv_states,
+        query_start_loc,
+        cache_indices,
+        torch.tensor([False]),
+        True,
+        -1,
+        False,
+    )
+    opcheck(torch.ops._C.causal_conv1d_fwd_cpu, args, test_utils="test_schema")
 
 
 @pytest.mark.skipif(
